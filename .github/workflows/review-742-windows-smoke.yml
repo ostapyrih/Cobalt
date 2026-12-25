@@ -1,0 +1,50 @@
+name: Review 742 Windows smoke
+on:
+  push:
+    branches: [test/windows-openssl-review-742]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 29da8193fc331b0f91f9aa683ca4f044cae97826
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.85.1
+      - name: Build exact PR head
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          cargo build --config .cargo/windows-release.toml --release --locked -p kobo-cli -p kobo-sidekickd
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          .\target\release\kobo.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'CLI smoke failed' }
+      - name: Fresh Sidekick identity without OpenSSL on PATH
+        shell: pwsh
+        run: |
+          Remove-Item Env:KOBO_OPENSSL -ErrorAction SilentlyContinue
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'openssl.exe')) }) -join ';'
+          if (Get-Command openssl.exe -ErrorAction SilentlyContinue) { throw 'OpenSSL is still on PATH' }
+          $gitOpenSsl = Join-Path $env:ProgramFiles 'Git\usr\bin\openssl.exe'
+          if (-not (Test-Path -LiteralPath $gitOpenSsl)) { throw 'Git for Windows OpenSSL is absent' }
+          $env:KOBO_SIDEKICK_CONFIG_DIR = Join-Path $env:RUNNER_TEMP ('sidekick-review-' + [guid]::NewGuid())
+          $result = & .\target\release\kobo-sidekickd.exe init 2>&1
+          if ($LASTEXITCODE -ne 0) { throw 'Sidekick initialization failed' }
+          foreach ($name in @('ca-cert.pem','ca-key.pem')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $env:KOBO_SIDEKICK_CONFIG_DIR $name))) { throw "Missing $name" }
+          }
+          Write-Host 'PASS: fresh Sidekick TLS identity without OpenSSL on PATH; no real Kobo involved.'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: success()
+        with:
+          name: cobalt-review-742-windows
+          path: |
+            target/release/kobo.exe
+            target/release/kobo-sidekickd.exe
+          if-no-files-found: error
+          retention-days: 1
