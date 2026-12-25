@@ -35,9 +35,16 @@ jobs:
           $env:KOBO_SIDEKICK_CONFIG_DIR = Join-Path $env:RUNNER_TEMP ('sidekick-review-' + [guid]::NewGuid())
           $result = & .\target\release\kobo-sidekickd.exe init 2>&1
           if ($LASTEXITCODE -ne 0) { throw 'Sidekick initialization failed' }
-          foreach ($name in @('ca-cert.pem','ca-key.pem')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $env:KOBO_SIDEKICK_CONFIG_DIR $name))) { throw "Missing $name" }
+          $identityDir = Join-Path $env:KOBO_SIDEKICK_CONFIG_DIR 'sidekick'
+          $trustDir = Join-Path $env:KOBO_SIDEKICK_CONFIG_DIR 'trust'
+          foreach ($name in @('ca-cert.pem','ca-key.pem','cert.pem','key.pem','pairing')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $identityDir $name))) { throw "Missing $name in identity directory" }
           }
+          $trust = Join-Path $trustDir 'sidekick.pem'
+          if (-not (Test-Path -LiteralPath $trust)) { throw 'Missing isolated trust root' }
+          if ((Get-FileHash -LiteralPath $trust -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $identityDir 'ca-cert.pem') -Algorithm SHA256).Hash) { throw 'Trust root differs from generated CA' }
+          & $gitOpenSsl verify -CAfile (Join-Path $identityDir 'ca-cert.pem') (Join-Path $identityDir 'cert.pem')
+          if ($LASTEXITCODE -ne 0) { throw 'Leaf verification failed' }
           Write-Host 'PASS: fresh Sidekick TLS identity without OpenSSL on PATH; no real Kobo involved.'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: success()
