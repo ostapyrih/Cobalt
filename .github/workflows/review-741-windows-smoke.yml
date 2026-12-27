@@ -1,0 +1,40 @@
+name: Review 741 Windows smoke
+on:
+  push:
+    branches: [test/windows-console-review-741]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 15365e699e93188ebbd054f3282dbbe9a99fbd7c
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.85.1
+      - name: Windows console tests on exact PR head
+        shell: pwsh
+        run: |
+          git rev-parse HEAD
+          cargo test --config .cargo/windows-release.toml --release --locked -p kobo-cli background_child_has_no_console_and_retains_stdout -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Background console test failed' }
+          cargo test --config .cargo/windows-release.toml --release --locked -p kobo-cli only_an_interactive_shell_requests_a_remote_terminal -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'SSH mode test failed' }
+      - name: Package exact PR head
+        shell: pwsh
+        run: |
+          cargo build --config .cargo/windows-release.toml --release --locked -p kobo-cli
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          .\target\release\kobo.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'CLI smoke failed' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: success()
+        with:
+          name: cobalt-review-741-windows
+          path: target/release/kobo.exe
+          if-no-files-found: error
+          retention-days: 1
